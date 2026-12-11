@@ -76,6 +76,13 @@ CREATE TABLE IF NOT EXISTS vendor_tags (
     category    TEXT NOT NULL,
     confirmed   INTEGER DEFAULT 0
 );
+
+-- Monthly spending target per category (RON). Hand-authored via the Budget tab;
+-- import never touches it.
+CREATE TABLE IF NOT EXISTS budgets (
+    category TEXT PRIMARY KEY,
+    amount   REAL NOT NULL
+);
 """
 
 

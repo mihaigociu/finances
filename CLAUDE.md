@@ -29,7 +29,7 @@ Python 3.9.6 with Flask 3.1.3 installed. No `Pipfile.lock`.
    editing `import.py`; the endpoint reuses it rather than duplicating parsing.
    (`apply_vendor_tags` remains as a backwards-compatible alias of `recompute_categories`.)
 2. **`app.py`** — Flask JSON API + static dashboard in `static/` (vanilla JS + Chart.js,
-   no build step). Tabs: Overview, Monthly, Transactions, Merchants. On startup it calls
+   no build step). Tabs: Overview, Monthly, Transactions, Merchants, Budget. On startup it calls
    `ingimport.ensure_schema` so schema migrations land before the first request/import.
 
 ## Data model (`transactions.db`)
@@ -47,6 +47,12 @@ Python 3.9.6 with Flask 3.1.3 installed. No `Pipfile.lock`.
   as several `vendor_norm`s (`Gociu Mihai`, `Gociu Mihai BCR`), each tagged independently.
 - Key columns: `auth_number` + `dedup_key` (dedup, see below), `vendor_norm` (normalized
   merchant/beneficiary name — the join key to `vendor_tags`), `direction` (debit/credit).
+
+- **`budgets`** — `(category, amount)`: monthly RON target per spending category,
+  hand-authored in the Budget tab (`POST /api/budgets`; empty/0 amount deletes). Import
+  never touches it. The Budget tab compares each target with the month's spending
+  (same `spending_filter` rules) and the previous-3-month average; bars go amber at 80%,
+  red over 100%, with a tick at the "even pace" point for the current month.
 
 ### Categories & what counts as spending
 `ALLOWED_CATEGORIES` in `app.py` is the source of truth (also exposed at
@@ -110,4 +116,5 @@ the split-by-bank naming below exists to make possible).
 biggest spend first), `/api/merchants` (+ `POST
 /api/merchants/tag` to categorize a merchant → writes `vendor_tags` confirmed=1 and calls
 `recompute_categories` so the new default propagates to all its transactions), `POST
-/api/import` (upload a CSV to import). Spending endpoints share `spending_filter()`.
+/api/import` (upload a CSV to import), `/api/budget?month=YYYY-MM` (budget vs actual,
+defaults to the current month) + `POST /api/budgets` (`{category, amount}`). Spending endpoints share `spending_filter()`.

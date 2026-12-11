@@ -24,6 +24,7 @@
   <button class="tab-btn" data-tab="trends">Monthly</button>
   <button class="tab-btn" data-tab="transactions">Transactions</button>
   <button class="tab-btn" data-tab="merchants">Merchants</button>
+  <button class="tab-btn" data-tab="budget">Budget</button>
 </nav>
 
 <main>
@@ -148,6 +149,52 @@
         <tbody id="merchant-body"></tbody>
       </table>
     </div>
+  </div>
+
+  <!-- BUDGET -->
+  <div id="tab-budget" class="tab-content">
+    <div class="txn-controls">
+      <select id="budget-month"></select>
+      <span id="budget-pace" class="page-info"></span>
+    </div>
+    <div class="kpi-row">
+      <div class="kpi-card">
+        <div class="kpi-label">Budget</div>
+        <div class="kpi-value" id="bkpi-budget">—</div>
+        <div class="kpi-sub" id="bkpi-budget-sub"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Spent</div>
+        <div class="kpi-value" id="bkpi-spent">—</div>
+        <div class="kpi-sub" id="bkpi-spent-sub"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Left to spend</div>
+        <div class="kpi-value" id="bkpi-left">—</div>
+        <div class="kpi-sub" id="bkpi-left-sub"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Income − Spent</div>
+        <div class="kpi-value" id="bkpi-net">—</div>
+        <div class="kpi-sub" id="bkpi-net-sub"></div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="txn-table budget-table">
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th style="text-align:right">Budget</th>
+            <th style="text-align:right">Spent</th>
+            <th style="width:34%">Progress</th>
+            <th style="text-align:right">Left</th>
+            <th style="text-align:right" title="Average of the previous 3 months">3-mo avg</th>
+          </tr>
+        </thead>
+        <tbody id="budget-body"></tbody>
+      </table>
+    </div>
+    <p class="budget-hint">Edit a budget amount and press Enter (empty = no budget). Click a category to see its transactions for that month. The dark tick on each bar marks where you'd be if you spent evenly through the month.</p>
   </div>
 
 </main>

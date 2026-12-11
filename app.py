@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import calendar
 import importlib.util
 import shutil
 import sqlite3
 import tempfile
+from datetime import date
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -265,6 +267,104 @@ def import_csv():
 @app.route("/api/categories")
 def categories():
     return jsonify(ALLOWED_CATEGORIES)
+
+
+MONTH_EXPR = "strftime('%Y-%m', COALESCE(auth_date, settlement_date))"
+
+
+def _prev_months(month: str, n: int) -> list[str]:
+    """The n calendar months before `month` (YYYY-MM), oldest first."""
+    y, m = map(int, month.split("-"))
+    out = []
+    for _ in range(n):
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+        out.append(f"{y:04d}-{m:02d}")
+    return out[::-1]
+
+
+@app.route("/api/budget")
+def budget():
+    """Budget vs actual for one month: per-category target, spent, and the average
+    of the previous 3 months for context. Household-wide (ignores card/year)."""
+    today = date.today()
+    month = request.args.get("month") or today.strftime("%Y-%m")
+    try:
+        y, m = map(int, month.split("-"))
+        days_in_month = calendar.monthrange(y, m)[1]
+    except (ValueError, calendar.IllegalMonthError):
+        return jsonify({"error": "month must be YYYY-MM"}), 400
+
+    where, params = spending_filter(None, None)
+    prev = _prev_months(month, 3)
+    con = db()
+    spent = dict(con.execute(
+        f"""SELECT category, SUM(amount) FROM transactions
+            WHERE {where} AND {MONTH_EXPR} = ? GROUP BY category""",
+        params + [month],
+    ).fetchall())
+    prev_spent = dict(con.execute(
+        f"""SELECT category, SUM(amount) FROM transactions
+            WHERE {where} AND {MONTH_EXPR} IN (?, ?, ?) GROUP BY category""",
+        params + prev,
+    ).fetchall())
+    budgets = dict(con.execute("SELECT category, amount FROM budgets").fetchall())
+    income = con.execute(
+        f"""SELECT COALESCE(SUM(amount), 0) FROM transactions
+            WHERE category = 'income' AND direction = 'credit' AND {MONTH_EXPR} = ?""",
+        [month],
+    ).fetchone()[0]
+    con.close()
+
+    spending_cats = [c for c in ALLOWED_CATEGORIES if c not in NON_SPENDING]
+    rows = [
+        {
+            "category": c,
+            "budget": budgets.get(c),
+            "spent": round(spent.get(c) or 0, 2),
+            "avg_3m": round((prev_spent.get(c) or 0) / 3, 2),
+        }
+        for c in spending_cats
+        if c in budgets or spent.get(c) or prev_spent.get(c)
+    ]
+    current = month == today.strftime("%Y-%m")
+    return jsonify({
+        "month": month,
+        "days_in_month": days_in_month,
+        # Day of the month reached so far: today for the current month, the full
+        # month for past ones, 0 for future ones. Drives the "on pace" marker.
+        "day": today.day if current else (days_in_month if month < today.strftime("%Y-%m") else 0),
+        "income": round(income, 2),
+        "categories": rows,
+    })
+
+
+@app.route("/api/budgets", methods=["POST"])
+def set_budget():
+    """Set a category's monthly target; an empty/zero amount removes it."""
+    data = request.get_json(silent=True) or {}
+    category = (data.get("category") or "").strip()
+    if category not in ALLOWED_CATEGORIES or category in NON_SPENDING:
+        return jsonify({"error": f"invalid spending category: {category}"}), 400
+    raw = data.get("amount")
+    try:
+        amount = float(raw) if raw not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        return jsonify({"error": "amount must be a number"}), 400
+    if amount < 0:
+        return jsonify({"error": "amount must be >= 0"}), 400
+
+    con = db()
+    if amount:
+        con.execute(
+            """INSERT INTO budgets (category, amount) VALUES (?, ?)
+               ON CONFLICT (category) DO UPDATE SET amount = excluded.amount""",
+            (category, amount),
+        )
+    else:
+        con.execute("DELETE FROM budgets WHERE category = ?", (category,))
+    con.commit()
+    con.close()
+    return jsonify({"category": category, "amount": amount or None})
 
 
 @app.route("/api/merchants")

@@ -43,6 +43,7 @@ const S = {
   search: '', txnCategory: '', txnMonth: '', txnView: '', txnPage: 1,
   summary: [], monthly: [], vendors: [],
   merchantSearch: '', merchantFilter: 'all', merchantsStale: false,
+  budgetMonth: '',
 };
 
 let donutChart = null, stackedChart = null, lineChart = null;
@@ -167,6 +168,19 @@ async function init() {
   importBtn.addEventListener('click', () => importFile.click());
   importFile.addEventListener('change', () => uploadCsv(importFile, importBtn));
 
+  const budgetMonth = document.getElementById('budget-month');
+  const names = ['January','February','March','April','May','June',
+                 'July','August','September','October','November','December'];
+  const now = new Date();
+  const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  // Offer the current month even before any of its transactions are imported.
+  [...new Set([thisMonth, ...txnMonths])].sort().reverse().forEach(ym => {
+    const [y, m] = ym.split('-');
+    budgetMonth.add(new Option(`${names[+m - 1]} ${y}`, ym));
+  });
+  budgetMonth.value = S.budgetMonth = thisMonth;
+  budgetMonth.addEventListener('change', () => { S.budgetMonth = budgetMonth.value; loadBudget(); });
+
   await refresh();
 }
 
@@ -248,6 +262,7 @@ function switchTab(tab) {
   document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.id === `tab-${tab}`));
   if (tab === 'transactions') renderTransactions(1);
   if (tab === 'merchants') loadMerchants();
+  if (tab === 'budget') loadBudget();
   // Category edits change the underlying data — refresh the analytics tabs when we leave Merchants.
   if (tab !== 'merchants' && S.merchantsStale) { S.merchantsStale = false; refresh(); }
 }
@@ -744,6 +759,149 @@ async function saveMerchant(m, category, tr, sel, statusTd) {
   } finally {
     sel.disabled = false;
   }
+}
+
+// ── Budget ───────────────────────────────────────────────────────────────────
+
+async function loadBudget() {
+  const data = await api('/api/budget?month=' + encodeURIComponent(S.budgetMonth));
+  renderBudget(data);
+}
+
+// green < 80% of budget, amber 80–100%, red over.
+function budgetLevel(spent, budget) {
+  const pct = spent / budget;
+  return pct > 1 ? 'over' : pct >= 0.8 ? 'warn' : 'ok';
+}
+
+function renderBudget(data) {
+  const rows = data.categories;
+  const budgeted = rows.filter(r => r.budget);
+  const totalBudget = budgeted.reduce((s, r) => s + r.budget, 0);
+  const totalSpent = rows.reduce((s, r) => s + r.spent, 0);
+  const left = totalBudget - totalSpent;
+  const inProgress = data.day > 0 && data.day < data.days_in_month;
+  const daysLeft = data.days_in_month - data.day;
+  const pace = data.day / data.days_in_month;  // share of the month elapsed
+
+  document.getElementById('budget-pace').textContent = inProgress
+    ? `Day ${data.day} of ${data.days_in_month} — ${Math.round(pace * 100)}% of the month gone`
+    : (data.day === 0 ? 'Upcoming month' : 'Completed month');
+
+  document.getElementById('bkpi-budget').textContent = totalBudget ? fmt(totalBudget) : '—';
+  document.getElementById('bkpi-budget-sub').textContent =
+    `${budgeted.length} categor${budgeted.length === 1 ? 'y' : 'ies'} budgeted`;
+
+  const spentEl = document.getElementById('bkpi-spent');
+  spentEl.textContent = fmt(totalSpent);
+  spentEl.className = 'kpi-value' + (totalBudget ? ' lvl-' + budgetLevel(totalSpent, totalBudget) : '');
+  document.getElementById('bkpi-spent-sub').textContent = totalBudget
+    ? `${Math.round(totalSpent / totalBudget * 100)}% of budget` + (inProgress ? ` · pace ${Math.round(pace * 100)}%` : '')
+    : '';
+
+  const leftEl = document.getElementById('bkpi-left');
+  leftEl.textContent = totalBudget ? fmt(left) : '—';
+  leftEl.className = 'kpi-value' + (totalBudget && left < 0 ? ' lvl-over' : '');
+  document.getElementById('bkpi-left-sub').textContent =
+    totalBudget && inProgress && left > 0 ? `≈ ${fmt(left / daysLeft)}/day for ${daysLeft} days` : '';
+
+  const net = data.income - totalSpent;
+  const netEl = document.getElementById('bkpi-net');
+  netEl.textContent = fmt(net);
+  netEl.className = 'kpi-value ' + (net < 0 ? 'lvl-over' : 'lvl-ok');
+  document.getElementById('bkpi-net-sub').textContent = `income ${fmt(data.income)}`;
+
+  const tbody = document.getElementById('budget-body');
+  tbody.innerHTML = '';
+  // Budgeted categories first (biggest budget first), then unbudgeted spending.
+  const sorted = [...rows].sort((a, b) =>
+    (b.budget || 0) - (a.budget || 0) || b.spent - a.spent);
+
+  sorted.forEach(r => {
+    const tr = document.createElement('tr');
+
+    const catTd = document.createElement('td');
+    catTd.innerHTML = badge(r.category);
+    catTd.style.cursor = 'pointer';
+    catTd.title = 'Show this month\'s transactions';
+    catTd.addEventListener('click', () => showBudgetTransactions(r.category, data.month));
+
+    const budgetTd = document.createElement('td');
+    budgetTd.style.textAlign = 'right';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.step = '50';
+    input.className = 'budget-input';
+    input.placeholder = '—';
+    input.value = r.budget != null ? Math.round(r.budget) : '';
+    input.addEventListener('change', () => saveBudget(r.category, input));
+    budgetTd.appendChild(input);
+
+    const spentTd = document.createElement('td');
+    spentTd.style.cssText = 'text-align:right;font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap';
+    spentTd.textContent = fmt(r.spent);
+
+    const barTd = document.createElement('td');
+    const leftTd = document.createElement('td');
+    leftTd.style.cssText = 'text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap';
+
+    if (r.budget) {
+      const lvl = budgetLevel(r.spent, r.budget);
+      const pct = r.spent / r.budget * 100;
+      barTd.innerHTML = `
+        <div class="budget-bar" title="${Math.round(pct)}% of budget">
+          <div class="budget-fill lvl-bg-${lvl}" style="width:${Math.min(pct, 100).toFixed(1)}%"></div>
+          ${inProgress ? `<div class="budget-pace" style="left:${(pace * 100).toFixed(1)}%"></div>` : ''}
+        </div>
+        <span class="budget-pct lvl-${lvl}">${Math.round(pct)}%</span>`;
+      const rem = r.budget - r.spent;
+      leftTd.textContent = fmt(rem);
+      leftTd.className = rem < 0 ? 'lvl-over' : '';
+    } else {
+      barTd.innerHTML = '<span style="color:var(--muted);font-size:12px">no budget</span>';
+      leftTd.innerHTML = '<span style="color:var(--muted)">—</span>';
+    }
+
+    const avgTd = document.createElement('td');
+    avgTd.style.cssText = 'text-align:right;color:var(--muted);font-size:12px;white-space:nowrap';
+    avgTd.textContent = fmt(r.avg_3m);
+
+    tr.append(catTd, budgetTd, spentTd, barTd, leftTd, avgTd);
+    tbody.appendChild(tr);
+  });
+}
+
+async function saveBudget(category, input) {
+  input.disabled = true;
+  try {
+    const r = await fetch('/api/budgets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category, amount: input.value }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `save failed (${r.status})`);
+    await loadBudget();
+  } catch (e) {
+    showToast(e.message, false);
+    input.disabled = false;
+  }
+}
+
+// Jump to the Transactions tab filtered to one category + month.
+function showBudgetTransactions(category, month) {
+  if (S.year && !month.startsWith(S.year + '-')) {
+    // The month filter only lists months of the selected year — widen to all years.
+    S.year = '';
+    document.getElementById('year-filter').value = '';
+    refresh();
+  }
+  S.txnMonth = month;
+  fillMonthFilter();
+  S.txnCategory = category;
+  document.getElementById('cat-filter').value = category;
+  switchTab('transactions');
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────
